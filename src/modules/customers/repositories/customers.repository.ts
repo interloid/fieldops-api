@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateCustomerDto } from '../dto/create-customer.dto';
 import { UpdateCustomerDto } from '../dto/update-customer.dto';
@@ -71,7 +72,9 @@ export class CustomersRepository {
    * marketplace, so their reads aren't org-filtered; a customer/operator
    * tenant only sees its own org's customer records.
    */
-  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+  async resolveReadScope(
+    userId: string,
+  ): Promise<{ scope: { organizationId?: string }; scopeKey: string }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -81,8 +84,16 @@ export class CustomersRepository {
     });
     if (!user) throw new NotFoundException('User organization not found');
     return user.organization?.type === 'platform'
-      ? {}
-      : { organizationId: user.organizationId };
+      ? { scope: {}, scopeKey: 'platform' }
+      : {
+          scope: { organizationId: user.organizationId },
+          scopeKey: `org:${user.organizationId}`,
+        };
+  }
+
+  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+    const { scope } = await this.resolveReadScope(userId);
+    return scope;
   }
 
   async findAll(userId: string) {
@@ -95,9 +106,48 @@ export class CustomersRepository {
     });
   }
 
+  async findAllPaginated(
+    scope: { organizationId?: string },
+    params: { skip: number; take: number; search?: string },
+  ) {
+    const where: Prisma.CustomerWhereInput = {
+      ...scope,
+      ...(params.search
+        ? {
+            OR: [
+              { customerNo: { contains: params.search, mode: 'insensitive' } },
+              { name: { contains: params.search, mode: 'insensitive' } },
+              { contactName: { contains: params.search, mode: 'insensitive' } },
+              { email: { contains: params.search, mode: 'insensitive' } },
+              { industry: { contains: params.search, mode: 'insensitive' } },
+              { city: { contains: params.search, mode: 'insensitive' } },
+              { status: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.customer.findMany({
+        where,
+        select: selectCustomer,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.customer.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string) {
     const scope = await this.orgScope(userId);
 
+    return this.findByIdWithScope(scope, id);
+  }
+
+  findByIdWithScope(scope: { organizationId?: string }, id: string) {
     return this.prisma.customer.findFirst({
       where: { id, ...scope },
       select: selectCustomer,

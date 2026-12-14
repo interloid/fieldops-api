@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateOperatorDto } from '../dto/create-operator.dto';
 import { UpdateOperatorDto } from '../dto/update-operator.dto';
@@ -40,7 +41,7 @@ export class OperatorsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Resolves the caller's organization so every query stays tenant-scoped. */
-  private async resolveOrganizationId(userId: string): Promise<string> {
+  async resolveOrganizationId(userId: string): Promise<string> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { organizationId: true },
@@ -58,8 +59,45 @@ export class OperatorsRepository {
     });
   }
 
+  async findAllPaginated(
+    organizationId: string,
+    params: { skip: number; take: number; search?: string },
+  ) {
+    const where: Prisma.OperatorWhereInput = {
+      organizationId,
+      ...(params.search
+        ? {
+            OR: [
+              { name: { contains: params.search, mode: 'insensitive' } },
+              { contactName: { contains: params.search, mode: 'insensitive' } },
+              { email: { contains: params.search, mode: 'insensitive' } },
+              { region: { contains: params.search, mode: 'insensitive' } },
+              { status: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.operator.findMany({
+        where,
+        select: selectOperator,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.operator.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string) {
     const organizationId = await this.resolveOrganizationId(userId);
+    return this.findByIdInOrg(organizationId, id);
+  }
+
+  findByIdInOrg(organizationId: string, id: string) {
     return this.prisma.operator.findFirst({
       where: { id, organizationId },
       select: selectOperator,
@@ -68,6 +106,10 @@ export class OperatorsRepository {
 
   async create(userId: string, dto: CreateOperatorDto) {
     const organizationId = await this.resolveOrganizationId(userId);
+    return this.createInOrg(organizationId, dto);
+  }
+
+  createInOrg(organizationId: string, dto: CreateOperatorDto) {
     return this.prisma.operator.create({
       data: { ...dto, organizationId },
       select: selectOperator,

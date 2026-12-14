@@ -7,11 +7,13 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { PaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { UsersService } from '../services/users.service';
 import { UpdateUserDto } from '../dto/update-user.dto';
 import { CreateOrgUserDto } from '../dto/create-org-user.dto';
@@ -26,8 +28,8 @@ export class AdminUsersController {
   constructor(private readonly usersSerivce: UsersService) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    return this.usersSerivce.listOrgUsers(user.userId);
+  findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationQueryDto) {
+    return this.usersSerivce.listOrgUsers(user.userId, query);
   }
 
   @Post()

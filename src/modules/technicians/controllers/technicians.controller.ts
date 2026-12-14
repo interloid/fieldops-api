@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { PaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { TechniciansService } from '../services/technicians.service';
 import { CreateTechnicianDto } from '../dto/create-technician.dto';
 import { UpdateTechnicianDto } from '../dto/update-technician.dto';
@@ -28,8 +30,8 @@ export class TechniciansController {
   constructor(private readonly techniciansService: TechniciansService) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    return this.techniciansService.findAll(user.userId);
+  findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationQueryDto) {
+    return this.techniciansService.findAll(user.userId, query);
   }
 
   @Get(':id')

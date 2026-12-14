@@ -23,4 +23,17 @@ export class OrganizationsController {
   ) {
     return this.organizationsService.updateCurrent(user.userId, dto);
   }
+
+  @Get('current/profile')
+  getCurrentProfile(@CurrentUser() user: AuthUser) {
+    return this.organizationsService.getCurrentProfile(user.userId);
+  }
+
+  @Patch('current/profile')
+  updateCurrentProfile(
+    @CurrentUser() user: AuthUser,
+    @Body() profile: Record<string, unknown>,
+  ) {
+    return this.organizationsService.updateCurrentProfile(user.userId, profile);
+  }
 }

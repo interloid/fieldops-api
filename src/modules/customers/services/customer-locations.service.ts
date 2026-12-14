@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { CacheService } from 'src/core/cache/services/cache.service';
+import { CACHE_PREFIX } from 'src/core/cache/constants/cache-keys.constants';
 import { CustomerLocationsRepository } from '../repositories/customer-locations.repository';
 import { CustomerLocationResponse } from '../responses/customer.response';
 import { CreateLocationDto } from '../dto/create-location.dto';
@@ -12,7 +14,17 @@ import { CUSTOMER_MESSAGES } from '../constants/customer.constants';
 export class CustomerLocationsService {
   constructor(
     private readonly customerLocationsRepository: CustomerLocationsRepository,
+    private readonly cacheService: CacheService,
   ) {}
+
+  private async invalidateCaches() {
+    await this.cacheService.delByPrefix(
+      CACHE_PREFIX.CUSTOMERS,
+      CACHE_PREFIX.LOCATIONS,
+      CACHE_PREFIX.ASSETS,
+      CACHE_PREFIX.WORK_ORDERS,
+    );
+  }
 
   async createLocation(
     userId: string,
@@ -29,7 +41,12 @@ export class CustomerLocationsService {
       throw new NotFoundException(CUSTOMER_MESSAGES.NOT_FOUND);
     }
 
-    return this.customerLocationsRepository.createLocation(customerId, dto);
+    const created = await this.customerLocationsRepository.createLocation(
+      customerId,
+      dto,
+    );
+    await this.invalidateCaches();
+    return created;
   }
 
   async updateLocation(
@@ -39,13 +56,19 @@ export class CustomerLocationsService {
   ): Promise<CustomerLocationResponse> {
     await this.ensureLocationInOrg(userId, id);
 
-    return this.customerLocationsRepository.updateLocation(id, dto);
+    const updated = await this.customerLocationsRepository.updateLocation(
+      id,
+      dto,
+    );
+    await this.invalidateCaches();
+    return updated;
   }
 
   async deleteLocation(userId: string, id: string): Promise<void> {
     await this.ensureLocationInOrg(userId, id);
 
     await this.customerLocationsRepository.deleteLocation(id);
+    await this.invalidateCaches();
   }
 
   async createDeliveryPoint(
@@ -55,10 +78,12 @@ export class CustomerLocationsService {
   ) {
     await this.ensureLocationInOrg(userId, locationId);
 
-    return this.customerLocationsRepository.createDeliveryPoint(
+    const created = await this.customerLocationsRepository.createDeliveryPoint(
       locationId,
       dto,
     );
+    await this.invalidateCaches();
+    return created;
   }
 
   async updateDeliveryPoint(
@@ -73,7 +98,12 @@ export class CustomerLocationsService {
       throw new NotFoundException(CUSTOMER_MESSAGES.DELIVERY_POINT_NOT_FOUND);
     }
 
-    return this.customerLocationsRepository.updateDeliveryPoint(id, dto);
+    const updated = await this.customerLocationsRepository.updateDeliveryPoint(
+      id,
+      dto,
+    );
+    await this.invalidateCaches();
+    return updated;
   }
 
   async deleteDeliveryPoint(userId: string, id: string): Promise<void> {
@@ -85,6 +115,7 @@ export class CustomerLocationsService {
     }
 
     await this.customerLocationsRepository.deleteDeliveryPoint(id);
+    await this.invalidateCaches();
   }
 
   private async ensureLocationInOrg(

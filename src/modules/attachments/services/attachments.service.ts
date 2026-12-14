@@ -5,8 +5,18 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CloudFrontSignerService } from 'src/core/storage/services/cloudfront-signer.service';
+import { CacheService } from 'src/core/cache/services/cache.service';
+import {
+  CACHE_PREFIX,
+  CACHE_TTL,
+} from 'src/core/cache/constants/cache-keys.constants';
+import {
+  buildPaginatedResult,
+  normalizePagination,
+} from 'src/common/pagination/pagination.util';
 import { UploadsService } from 'src/modules/uploads/services/uploads.service';
 import { UploadFolder } from 'src/modules/uploads/constants/upload.constants';
 
@@ -21,6 +31,7 @@ export class AttachmentsService {
     private readonly prisma: PrismaService,
     private readonly uploadsService: UploadsService,
     private readonly cloudFrontSigner: CloudFrontSignerService,
+    private readonly cacheService: CacheService,
   ) {}
 
   private async resolveUser(userId: string) {
@@ -137,7 +148,31 @@ export class AttachmentsService {
       });
     }
 
+    await this.invalidateAttachmentCaches({
+      serviceCaseId: attachment.serviceCaseId,
+      workOrderId: attachment.workOrderId,
+      assetId: attachment.assetId,
+      userId: attachment.userId,
+    });
+
     return this.cloudFrontSigner.signAttachment(attachment);
+  }
+
+  private async invalidateAttachmentCaches(opts: {
+    serviceCaseId?: string | null;
+    workOrderId?: string | null;
+    assetId?: string | null;
+    userId?: string | null;
+  }) {
+    const prefixes: string[] = [CACHE_PREFIX.ATTACHMENTS];
+    if (opts.serviceCaseId) prefixes.push(CACHE_PREFIX.SERVICE_CASES);
+    if (opts.workOrderId) prefixes.push(CACHE_PREFIX.WORK_ORDERS);
+    if (opts.assetId) prefixes.push(CACHE_PREFIX.ASSETS, CACHE_PREFIX.WORK_ORDERS);
+    if (opts.userId) {
+      prefixes.push(CACHE_PREFIX.USERS);
+      await this.cacheService.del(`${CACHE_PREFIX.AUTH_USER}${opts.userId}`);
+    }
+    await this.cacheService.delByPrefix(...prefixes);
   }
 
   /**
@@ -145,33 +180,66 @@ export class AttachmentsService {
    */
   async findAttachments(userId: string, query: QueryAttachmentsDto) {
     const user = await this.resolveUser(userId);
+    const { page, limit, skip, take, search } = normalizePagination(query);
 
-    const where: Record<string, unknown> = {
-      organizationId: user.organizationId,
-    };
-
-    if (query.serviceCaseId) where.serviceCaseId = query.serviceCaseId;
-    if (query.workOrderId) where.workOrderId = query.workOrderId;
-    if (query.assetId) where.assetId = query.assetId;
-    if (query.userId) where.userId = query.userId;
-    if (query.type) where.type = query.type;
-
-    const attachments = await this.prisma.attachment.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        uploadedBy: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            email: true,
-          },
-        },
-      },
+    const hash = this.cacheService.hashParams({
+      serviceCaseId: query.serviceCaseId,
+      workOrderId: query.workOrderId,
+      assetId: query.assetId,
+      userId: query.userId,
+      type: query.type,
+      page,
+      limit,
+      search,
     });
+    const cacheKey = `${CACHE_PREFIX.ATTACHMENTS}list:${user.organizationId}:${hash}`;
 
-    return this.cloudFrontSigner.signAttachments(attachments);
+    const { items, total } = await this.cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const where: Prisma.AttachmentWhereInput = {
+          organizationId: user.organizationId,
+          ...(query.serviceCaseId ? { serviceCaseId: query.serviceCaseId } : {}),
+          ...(query.workOrderId ? { workOrderId: query.workOrderId } : {}),
+          ...(query.assetId ? { assetId: query.assetId } : {}),
+          ...(query.userId ? { userId: query.userId } : {}),
+          ...(query.type ? { type: query.type } : {}),
+          ...(search
+            ? { fileName: { contains: search, mode: 'insensitive' } }
+            : {}),
+        };
+
+        const [rows, count] = await Promise.all([
+          this.prisma.attachment.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take,
+            include: {
+              uploadedBy: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                },
+              },
+            },
+          }),
+          this.prisma.attachment.count({ where }),
+        ]);
+
+        return { items: rows, total: count };
+      },
+      CACHE_TTL.LIST_DEFAULT,
+    );
+
+    return buildPaginatedResult(
+      this.cloudFrontSigner.signAttachments(items),
+      total,
+      page,
+      limit,
+    );
   }
 
   /**
@@ -179,20 +247,26 @@ export class AttachmentsService {
    */
   async getAttachmentById(userId: string, id: string) {
     const user = await this.resolveUser(userId);
+    const cacheKey = `${CACHE_PREFIX.ATTACHMENTS}item:${user.organizationId}:${id}`;
 
-    const attachment = await this.prisma.attachment.findFirst({
-      where: { id, organizationId: user.organizationId },
-      include: {
-        uploadedBy: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            email: true,
+    const attachment = await this.cacheService.getOrSet(
+      cacheKey,
+      () =>
+        this.prisma.attachment.findFirst({
+          where: { id, organizationId: user.organizationId },
+          include: {
+            uploadedBy: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+              },
+            },
           },
-        },
-      },
-    });
+        }),
+      CACHE_TTL.DETAIL_DEFAULT,
+    );
 
     if (!attachment) {
       throw new NotFoundException(`Attachment with id ${id} not found`);
@@ -237,6 +311,13 @@ export class AttachmentsService {
         data: { photoKey: null, photoUrl: null },
       });
     }
+
+    await this.invalidateAttachmentCaches({
+      serviceCaseId: attachment.serviceCaseId,
+      workOrderId: attachment.workOrderId,
+      assetId: attachment.assetId,
+      userId: attachment.userId,
+    });
 
     return { message: 'Attachment deleted successfully', id };
   }

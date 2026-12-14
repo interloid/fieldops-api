@@ -1,6 +1,17 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import {
+  buildPaginatedResult,
+  normalizePagination,
+  type PaginatedResult,
+  type PaginationParams,
+} from 'src/common/pagination/pagination.util';
+import { CacheService } from 'src/core/cache/services/cache.service';
+import {
+  CACHE_PREFIX,
+  CACHE_TTL,
+} from 'src/core/cache/constants/cache-keys.constants';
+import {
   WorkOrdersRepository,
   type WorkOrderActor,
 } from '../repositories/work-orders.repository';
@@ -17,6 +28,7 @@ export class WorkOrdersService {
   constructor(
     private readonly workOrdersRepository: WorkOrdersRepository,
     private readonly cloudFrontSigner: CloudFrontSignerService,
+    private readonly cacheService: CacheService,
   ) {}
 
   private signWorkOrder<T extends { attachments?: any[]; asset?: any }>(wo: T): T {
@@ -43,9 +55,47 @@ export class WorkOrdersService {
     return res;
   }
 
-  async findAll(userId: string, includes?: string[]) {
-    const orders = await this.workOrdersRepository.findAll(userId, includes);
-    return orders.map((wo) => this.signWorkOrder(wo));
+  private async invalidateCaches() {
+    await this.cacheService.delByPrefix(
+      CACHE_PREFIX.WORK_ORDERS,
+      CACHE_PREFIX.SLA,
+    );
+  }
+
+  async findAll(
+    userId: string,
+    query?: PaginationParams,
+    includes?: string[],
+  ): Promise<PaginatedResult<WorkOrderResponse>> {
+    const { scope, scopeKey } =
+      await this.workOrdersRepository.resolveReadScope(userId);
+    const { page, limit, skip, take, search } = normalizePagination(query);
+
+    const hash = this.cacheService.hashParams({
+      page,
+      limit,
+      search,
+      includes: includes ?? [],
+    });
+    const cacheKey = `${CACHE_PREFIX.WORK_ORDERS}list:${scopeKey}:${hash}`;
+
+    const { items, total } = await this.cacheService.getOrSet(
+      cacheKey,
+      () =>
+        this.workOrdersRepository.findAllPaginated(
+          scope,
+          { skip, take, search },
+          includes,
+        ),
+      CACHE_TTL.LIST_DEFAULT,
+    );
+
+    return buildPaginatedResult(
+      items.map((wo) => this.signWorkOrder(wo) as unknown as WorkOrderResponse),
+      total,
+      page,
+      limit,
+    );
   }
 
   async findById(
@@ -53,7 +103,16 @@ export class WorkOrdersService {
     id: string,
     includes?: string[],
   ): Promise<WorkOrderResponse> {
-    const workOrder = await this.workOrdersRepository.findById(userId, id, includes);
+    const { scope, scopeKey } =
+      await this.workOrdersRepository.resolveReadScope(userId);
+    const hash = this.cacheService.hashParams({ includes: includes ?? [] });
+    const cacheKey = `${CACHE_PREFIX.WORK_ORDERS}item:${scopeKey}:${id}:${hash}`;
+
+    const workOrder = await this.cacheService.getOrSet(
+      cacheKey,
+      () => this.workOrdersRepository.findByIdWithScope(scope, id, includes),
+      CACHE_TTL.DETAIL_DEFAULT,
+    );
 
     if (!workOrder) {
       throw new NotFoundException(WORK_ORDER_MESSAGES.NOT_FOUND);
@@ -63,7 +122,15 @@ export class WorkOrdersService {
   }
 
   async findDetail(userId: string, id: string) {
-    const detail = await this.workOrdersRepository.findDetail(userId, id);
+    const { scope, scopeKey } =
+      await this.workOrdersRepository.resolveReadScope(userId);
+    const cacheKey = `${CACHE_PREFIX.WORK_ORDERS}detail:${scopeKey}:${id}`;
+
+    const detail = await this.cacheService.getOrSet(
+      cacheKey,
+      () => this.workOrdersRepository.findDetailWithScope(scope, id),
+      CACHE_TTL.DETAIL_DEFAULT,
+    );
 
     if (!detail) {
       throw new NotFoundException(WORK_ORDER_MESSAGES.NOT_FOUND);
@@ -72,8 +139,14 @@ export class WorkOrdersService {
     return this.signWorkOrder(detail);
   }
 
-  create(userId: string, dto: CreateWorkOrderDto, actor?: WorkOrderActor) {
-    return this.workOrdersRepository.create(userId, dto, actor);
+  async create(
+    userId: string,
+    dto: CreateWorkOrderDto,
+    actor?: WorkOrderActor,
+  ) {
+    const created = await this.workOrdersRepository.create(userId, dto, actor);
+    await this.invalidateCaches();
+    return created;
   }
 
   async update(
@@ -84,7 +157,9 @@ export class WorkOrdersService {
   ): Promise<WorkOrderResponse> {
     await this.findById(userId, id);
 
-    return this.workOrdersRepository.update(id, dto, actor);
+    const updated = await this.workOrdersRepository.update(id, dto, actor);
+    await this.invalidateCaches();
+    return updated;
   }
 
   async setStatus(
@@ -95,7 +170,13 @@ export class WorkOrdersService {
   ): Promise<WorkOrderResponse> {
     await this.findById(userId, id);
 
-    return this.workOrdersRepository.setStatus(id, dto.status, actor);
+    const updated = await this.workOrdersRepository.setStatus(
+      id,
+      dto.status,
+      actor,
+    );
+    await this.invalidateCaches();
+    return updated;
   }
 
   async assign(
@@ -106,7 +187,13 @@ export class WorkOrdersService {
   ): Promise<WorkOrderResponse> {
     await this.findById(userId, id);
 
-    return this.workOrdersRepository.assign(id, dto.technicianId, actor);
+    const updated = await this.workOrdersRepository.assign(
+      id,
+      dto.technicianId,
+      actor,
+    );
+    await this.invalidateCaches();
+    return updated;
   }
 
   async accept(
@@ -116,12 +203,32 @@ export class WorkOrdersService {
   ): Promise<WorkOrderResponse> {
     await this.findById(userId, id);
 
-    return this.workOrdersRepository.accept(id, actor);
+    const updated = await this.workOrdersRepository.accept(id, actor);
+    await this.invalidateCaches();
+    return updated;
+  }
+
+  async schedule(
+    userId: string,
+    id: string,
+    dto: {
+      technicianId?: string;
+      scheduledDate?: string;
+      estimatedHours?: number;
+    },
+    actor?: WorkOrderActor,
+  ): Promise<WorkOrderResponse> {
+    await this.findById(userId, id);
+
+    const updated = await this.workOrdersRepository.schedule(id, dto, actor);
+    await this.invalidateCaches();
+    return updated;
   }
 
   async delete(userId: string, id: string): Promise<void> {
     await this.findById(userId, id);
 
     await this.workOrdersRepository.delete(id);
+    await this.invalidateCaches();
   }
 }

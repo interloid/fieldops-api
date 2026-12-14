@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { IncludePaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { AssetsService } from '../services/assets.service';
 import { CreateAssetDto } from '../dto/create-asset.dto';
 import { UpdateAssetDto } from '../dto/update-asset.dto';
@@ -37,9 +39,10 @@ export class AssetsController {
   @Get()
   findAll(
     @CurrentUser() user: AuthUser,
+    @Query() query: IncludePaginationQueryDto,
     @Includes(ASSET_ALLOWED_INCLUDES) includes: string[],
   ) {
-    return this.assetsService.findAll(user.userId, includes);
+    return this.assetsService.findAll(user.userId, query, includes);
   }
 
   @Get(':id')

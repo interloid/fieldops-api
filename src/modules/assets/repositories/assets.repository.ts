@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateAssetDto } from '../dto/create-asset.dto';
 import { UpdateAssetDto } from '../dto/update-asset.dto';
@@ -119,7 +120,9 @@ export class AssetsRepository {
    * Read scope: platform staff (FieldOps) see every tenant's assets; a
    * customer/operator tenant only sees its own org's assets.
    */
-  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+  async resolveReadScope(
+    userId: string,
+  ): Promise<{ scope: { organizationId?: string }; scopeKey: string }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -129,8 +132,16 @@ export class AssetsRepository {
     });
     if (!user) throw new NotFoundException('User organization not found');
     return user.organization?.type === 'platform'
-      ? {}
-      : { organizationId: user.organizationId };
+      ? { scope: {}, scopeKey: 'platform' }
+      : {
+          scope: { organizationId: user.organizationId },
+          scopeKey: `org:${user.organizationId}`,
+        };
+  }
+
+  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+    const { scope } = await this.resolveReadScope(userId);
+    return scope;
   }
 
   async findAll(userId: string, includes?: string[]) {
@@ -143,9 +154,54 @@ export class AssetsRepository {
     });
   }
 
+  async findAllPaginated(
+    scope: { organizationId?: string },
+    params: { skip: number; take: number; search?: string },
+    includes?: string[],
+  ) {
+    const where: Prisma.AssetWhereInput = {
+      ...scope,
+      ...(params.search
+        ? {
+            OR: [
+              { assetNo: { contains: params.search, mode: 'insensitive' } },
+              { name: { contains: params.search, mode: 'insensitive' } },
+              { serial: { contains: params.search, mode: 'insensitive' } },
+              { category: { contains: params.search, mode: 'insensitive' } },
+              { manufacturer: { contains: params.search, mode: 'insensitive' } },
+              { model: { contains: params.search, mode: 'insensitive' } },
+              { location: { contains: params.search, mode: 'insensitive' } },
+              { status: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.asset.findMany({
+        where,
+        select: buildSelectAsset(includes),
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.asset.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string, includes?: string[]) {
     const scope = await this.orgScope(userId);
 
+    return this.findByIdWithScope(scope, id, includes);
+  }
+
+  findByIdWithScope(
+    scope: { organizationId?: string },
+    id: string,
+    includes?: string[],
+  ) {
     return this.prisma.asset.findFirst({
       where: { id, ...scope },
       select: buildSelectAsset(includes),

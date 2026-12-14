@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { PaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { NotificationsService } from '../services/notifications.service';
 import { CreateNotificationDto } from '../dto/create-notification.dto';
 
@@ -22,8 +24,8 @@ export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    return this.notificationsService.findAll(user.userId);
+  findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationQueryDto) {
+    return this.notificationsService.findAll(user.userId, query);
   }
 
   @Post()

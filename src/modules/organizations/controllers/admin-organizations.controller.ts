@@ -21,6 +21,7 @@ import { OrganizationsService } from '../services/organizations.service';
 import { CreateOrganizationDto } from '../dto/create-organization.dto';
 import { UpdateOrganizationDto } from '../dto/update-organization.dto';
 import { VerifyOrganizationDto } from '../dto/verify-organization.dto';
+import { QueryOrganizationsDto } from '../dto/query-organizations.dto';
 
 @Controller('admin/organizations')
 @UseGuards(JwtAuthGuard, RolesGaurd)
@@ -29,14 +30,17 @@ export class AdminOrganizationsController {
   constructor(private readonly organizationsService: OrganizationsService) {}
 
   @Get()
-  findAll() {
-    return this.organizationsService.findAll();
+  findAll(
+    @CurrentUser() user: AuthUser,
+    @Query() query: QueryOrganizationsDto,
+  ) {
+    return this.organizationsService.findAll(user.userId, query);
   }
 
   /** Platform-only: orgs awaiting/decided verification (with their location). */
   @Get('review')
-  review(@CurrentUser() user: AuthUser, @Query('status') status?: string) {
-    return this.organizationsService.findForReview(user.userId, status);
+  review(@CurrentUser() user: AuthUser, @Query() query: QueryOrganizationsDto) {
+    return this.organizationsService.findForReview(user.userId, query);
   }
 
   /** Platform-only: verify / reject a tenant after reviewing its location. */
@@ -59,9 +63,30 @@ export class AdminOrganizationsController {
     return this.organizationsService.findById(id);
   }
 
+  @Get(':id/profile')
+  getProfile(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.organizationsService.getProfileById(user.userId, id);
+  }
+
+  @Patch(':id/profile')
+  updateProfile(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() profile: Record<string, unknown>,
+  ) {
+    return this.organizationsService.updateProfileById(
+      user.userId,
+      id,
+      profile,
+    );
+  }
+
   @Post()
-  create(@Body() dto: CreateOrganizationDto) {
-    return this.organizationsService.create(dto);
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreateOrganizationDto) {
+    return this.organizationsService.create(dto, user.userId);
   }
 
   @Patch(':id')

@@ -1,5 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { CacheService } from 'src/core/cache/services/cache.service';
+import {
+  CACHE_PREFIX,
+  CACHE_TTL,
+} from 'src/core/cache/constants/cache-keys.constants';
 import { SlaRepository } from '../repositories/sla.repository';
 import { UpdatePoliciesDto } from '../dto/update-policies.dto';
 import {
@@ -28,25 +33,36 @@ type SlaState = 'met' | 'on_track' | 'at_risk' | 'breached' | 'paused';
 
 @Injectable()
 export class SlaService {
-  constructor(private readonly slaRepository: SlaRepository) {}
+  constructor(
+    private readonly slaRepository: SlaRepository,
+    private readonly cacheService: CacheService,
+  ) {}
 
   /** Returns the org's policies, backfilling defaults for any missing priority. */
   async getPolicies(userId: string) {
     const organizationId =
       await this.slaRepository.resolveOrganizationId(userId);
-    const existing = await this.slaRepository.findPolicies(organizationId);
-    const byPriority = new Map(existing.map((p) => [p.priority, p]));
+    const cacheKey = `${CACHE_PREFIX.SLA}policies:${organizationId}`;
 
-    return SLA_PRIORITIES.map((priority) => {
-      const found = byPriority.get(priority);
-      const fallback = DEFAULT_SLA_POLICIES[priority];
-      return {
-        priority,
-        responseMinutes: found?.responseMinutes ?? fallback.responseMinutes,
-        resolutionMinutes:
-          found?.resolutionMinutes ?? fallback.resolutionMinutes,
-      };
-    });
+    return this.cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const existing = await this.slaRepository.findPolicies(organizationId);
+        const byPriority = new Map(existing.map((p) => [p.priority, p]));
+
+        return SLA_PRIORITIES.map((priority) => {
+          const found = byPriority.get(priority);
+          const fallback = DEFAULT_SLA_POLICIES[priority];
+          return {
+            priority,
+            responseMinutes: found?.responseMinutes ?? fallback.responseMinutes,
+            resolutionMinutes:
+              found?.resolutionMinutes ?? fallback.resolutionMinutes,
+          };
+        });
+      },
+      CACHE_TTL.SLA_POLICIES,
+    );
   }
 
   async updatePolicies(userId: string, dto: UpdatePoliciesDto) {
@@ -60,6 +76,10 @@ export class SlaService {
         p.resolutionMinutes,
       );
     }
+    await this.cacheService.del(
+      `${CACHE_PREFIX.SLA}policies:${organizationId}`,
+      `${CACHE_PREFIX.SLA}summary:${organizationId}`,
+    );
     return this.getPolicies(userId);
   }
 
@@ -114,106 +134,127 @@ export class SlaService {
   async getSummary(userId: string) {
     const organizationId =
       await this.slaRepository.resolveOrganizationId(userId);
-    const policies = await this.getPolicies(userId);
-    const map = this.policyMap(policies);
-    const workOrders =
-      await this.slaRepository.findWorkOrdersForSla(organizationId);
-    const now = new Date();
+    const cacheKey = `${CACHE_PREFIX.SLA}summary:${organizationId}`;
 
-    const counts = {
-      met: 0,
-      onTrack: 0,
-      atRisk: 0,
-      breached: 0,
-      paused: 0,
-    };
-    const byPriority: Record<
-      string,
-      { met: number; breached: number; total: number }
-    > = {};
+    return this.cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const policies = await this.getPolicies(userId);
+        const map = this.policyMap(policies);
+        const workOrders =
+          await this.slaRepository.findWorkOrdersForSla(organizationId);
+        const now = new Date();
 
-    for (const wo of workOrders as WorkOrderSla[]) {
-      const policy = map[wo.priority];
-      if (!policy) continue;
-      const state = this.stageState(
-        wo,
-        wo.resolvedAt,
-        policy.resolutionMinutes,
-        now,
-      );
-      if (state === 'met') counts.met++;
-      else if (state === 'on_track') counts.onTrack++;
-      else if (state === 'at_risk') counts.atRisk++;
-      else if (state === 'breached') counts.breached++;
-      else if (state === 'paused') counts.paused++;
+        const counts = {
+          met: 0,
+          onTrack: 0,
+          atRisk: 0,
+          breached: 0,
+          paused: 0,
+        };
+        const byPriority: Record<
+          string,
+          { met: number; breached: number; total: number }
+        > = {};
 
-      byPriority[wo.priority] ??= { met: 0, breached: 0, total: 0 };
-      byPriority[wo.priority].total++;
-      if (state === 'met') byPriority[wo.priority].met++;
-      if (state === 'breached') byPriority[wo.priority].breached++;
-    }
+        for (const wo of workOrders as WorkOrderSla[]) {
+          const policy = map[wo.priority];
+          if (!policy) continue;
+          const state = this.stageState(
+            wo,
+            wo.resolvedAt,
+            policy.resolutionMinutes,
+            now,
+          );
+          if (state === 'met') counts.met++;
+          else if (state === 'on_track') counts.onTrack++;
+          else if (state === 'at_risk') counts.atRisk++;
+          else if (state === 'breached') counts.breached++;
+          else if (state === 'paused') counts.paused++;
 
-    const decided = counts.met + counts.breached;
-    const compliance =
-      decided === 0 ? 100 : Math.round((counts.met / decided) * 100);
+          byPriority[wo.priority] ??= { met: 0, breached: 0, total: 0 };
+          byPriority[wo.priority].total++;
+          if (state === 'met') byPriority[wo.priority].met++;
+          if (state === 'breached') byPriority[wo.priority].breached++;
+        }
 
-    return {
-      total: workOrders.length,
-      compliance,
-      counts,
-      byPriority: SLA_PRIORITIES.map((priority) => ({
-        priority,
-        ...(byPriority[priority] ?? { met: 0, breached: 0, total: 0 }),
-      })),
-    };
+        const decided = counts.met + counts.breached;
+        const compliance =
+          decided === 0 ? 100 : Math.round((counts.met / decided) * 100);
+
+        return {
+          total: workOrders.length,
+          compliance,
+          counts,
+          byPriority: SLA_PRIORITIES.map((priority) => ({
+            priority,
+            ...(byPriority[priority] ?? { met: 0, breached: 0, total: 0 }),
+          })),
+        };
+      },
+      CACHE_TTL.SLA_SUMMARY,
+    );
   }
 
   // ----- per-work-order actions ------------------------------------------
+
+  private async invalidateWorkOrderSlaCaches(organizationId: string) {
+    await this.cacheService.del(`${CACHE_PREFIX.SLA}summary:${organizationId}`);
+    await this.cacheService.delByPrefix(CACHE_PREFIX.WORK_ORDERS);
+  }
 
   private async requireWorkOrder(userId: string, id: string) {
     const organizationId =
       await this.slaRepository.resolveOrganizationId(userId);
     const wo = await this.slaRepository.findWorkOrderInOrg(organizationId, id);
     if (!wo) throw new NotFoundException('Work order not found');
-    return wo;
+    return { wo, organizationId };
   }
 
   async respond(userId: string, id: string) {
-    const wo = await this.requireWorkOrder(userId, id);
+    const { wo, organizationId } = await this.requireWorkOrder(userId, id);
     if (wo.respondedAt) return wo;
-    return this.slaRepository.updateWorkOrderSla(id, {
+    const updated = await this.slaRepository.updateWorkOrderSla(id, {
       respondedAt: new Date(),
       status: 'In Progress',
     });
+    await this.invalidateWorkOrderSlaCaches(organizationId);
+    return updated;
   }
 
   async resolve(userId: string, id: string) {
-    const wo = await this.requireWorkOrder(userId, id);
+    const { wo, organizationId } = await this.requireWorkOrder(userId, id);
     // Closing while paused: fold the open pause into accumulated paused time.
     const extra = wo.slaPausedAt ? Date.now() - wo.slaPausedAt.getTime() : 0;
-    return this.slaRepository.updateWorkOrderSla(id, {
+    const updated = await this.slaRepository.updateWorkOrderSla(id, {
       resolvedAt: new Date(),
       slaPausedAt: null,
       slaPausedMs: wo.slaPausedMs + extra,
       status: 'Completed',
     });
+    await this.invalidateWorkOrderSlaCaches(organizationId);
+    return updated;
   }
 
   async pause(userId: string, id: string) {
-    const wo = await this.requireWorkOrder(userId, id);
+    const { wo, organizationId } = await this.requireWorkOrder(userId, id);
     if (wo.slaPausedAt || wo.resolvedAt) return wo;
-    return this.slaRepository.updateWorkOrderSla(id, {
+    const updated = await this.slaRepository.updateWorkOrderSla(id, {
       slaPausedAt: new Date(),
     });
+    await this.invalidateWorkOrderSlaCaches(organizationId);
+    return updated;
   }
 
   async resume(userId: string, id: string) {
-    const wo = await this.requireWorkOrder(userId, id);
+    const { wo, organizationId } = await this.requireWorkOrder(userId, id);
     if (!wo.slaPausedAt) return wo;
     const extra = Date.now() - wo.slaPausedAt.getTime();
-    return this.slaRepository.updateWorkOrderSla(id, {
+    const updated = await this.slaRepository.updateWorkOrderSla(id, {
       slaPausedAt: null,
       slaPausedMs: wo.slaPausedMs + extra,
     });
+    await this.invalidateWorkOrderSlaCaches(organizationId);
+    return updated;
   }
 }

@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { PaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { PartsService } from '../services/parts.service';
 import { CreatePartDto } from '../dto/create-part.dto';
 import { UpdatePartDto } from '../dto/update-part.dto';
@@ -24,8 +26,8 @@ export class PartsController {
   constructor(private readonly partsService: PartsService) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    return this.partsService.findAll(user.userId);
+  findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationQueryDto) {
+    return this.partsService.findAll(user.userId, query);
   }
 
   @Get(':id')

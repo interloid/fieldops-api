@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { UpdateUserDto } from '../dto/update-user.dto';
 
@@ -10,6 +11,12 @@ const selectUser = {
   phone: true,
   avatarUrl: true,
   avatarKey: true,
+  jobTitle: true,
+  department: true,
+  location: true,
+  timezone: true,
+  bio: true,
+  preferences: true,
   isActive: true,
   createdAt: true,
 };
@@ -20,7 +27,7 @@ const selectOrgUser = {
   isOrgAdmin: true,
   organizationId: true,
   organization: {
-    select: { id: true, name: true, type: true },
+    select: { id: true, name: true, type: true, logoUrl: true },
   },
   userRoles: {
     select: { role: { select: { name: true } } },
@@ -46,6 +53,35 @@ export class UsersRepository {
         createdAt: 'desc',
       },
     });
+  }
+
+  async findAllAcrossAllOrgsPaginated(params: {
+    skip: number;
+    take: number;
+    search?: string;
+  }) {
+    const where: Prisma.UserWhereInput = params.search
+      ? {
+          OR: [
+            { firstName: { contains: params.search, mode: 'insensitive' } },
+            { lastName: { contains: params.search, mode: 'insensitive' } },
+            { email: { contains: params.search, mode: 'insensitive' } },
+          ],
+        }
+      : {};
+
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        select: selectOrgUser,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return { items, total };
   }
 
   findById(id: string) {
@@ -131,6 +167,37 @@ export class UsersRepository {
     });
   }
 
+  async findAllInOrgPaginated(
+    organizationId: string,
+    params: { skip: number; take: number; search?: string },
+  ) {
+    const where: Prisma.UserWhereInput = {
+      organizationId,
+      ...(params.search
+        ? {
+            OR: [
+              { firstName: { contains: params.search, mode: 'insensitive' } },
+              { lastName: { contains: params.search, mode: 'insensitive' } },
+              { email: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        select: selectOrgUser,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   findByIdInOrg(organizationId: string, id: string) {
     return this.prisma.user.findFirst({
       where: { id, organizationId },
@@ -178,5 +245,29 @@ export class UsersRepository {
       data: { isActive: false },
       select: selectOrgUser,
     });
+  }
+
+  async getPreferences(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { preferences: true },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    return user.preferences ?? {};
+  }
+
+  async updatePreferences(id: string, patch: Record<string, unknown>) {
+    const existing = await this.getPreferences(id);
+    const current =
+      existing && typeof existing === 'object' && !Array.isArray(existing)
+        ? (existing as Record<string, unknown>)
+        : {};
+    const merged = { ...current, ...patch };
+    const updated = await this.prisma.user.update({
+      where: { id },
+      data: { preferences: merged as Prisma.InputJsonValue },
+      select: { preferences: true },
+    });
+    return updated.preferences ?? {};
   }
 }

@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import * as bcrypt from 'bcrypt';
 import { CreateTechnicianDto } from '../dto/create-technician.dto';
@@ -26,6 +27,13 @@ const selectTechnician = {
   region: true,
   department: true,
   hireDate: true,
+  users: {
+    select: {
+      avatarUrl: true,
+      avatarKey: true,
+    },
+    take: 1,
+  },
   createdAt: true,
   updatedAt: true,
 };
@@ -38,7 +46,7 @@ export class TechniciansRepository {
    * Resolves the organization the user belongs to. Every query is scoped to
    * this organization so tenants never see each other's records.
    */
-  private async resolveOrganizationId(userId: string): Promise<string> {
+  async resolveOrganizationId(userId: string): Promise<string> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { organizationId: true },
@@ -58,9 +66,7 @@ export class TechniciansRepository {
    *    technicians every operator can dispatch.
    * Own-org mutations still scope via `findById`.
    */
-  private async resolveVisibleOrgIds(
-    userId: string,
-  ): Promise<string[] | 'all'> {
+  async resolveVisibleOrgIds(userId: string): Promise<string[] | 'all'> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -90,9 +96,50 @@ export class TechniciansRepository {
     });
   }
 
+  async findAllPaginated(
+    scope: string[] | 'all',
+    params: { skip: number; take: number; search?: string },
+  ) {
+    const where: Prisma.TechnicianWhereInput = {
+      ...(scope === 'all' ? {} : { organizationId: { in: scope } }),
+      ...(params.search
+        ? {
+            OR: [
+              {
+                technicianNo: { contains: params.search, mode: 'insensitive' },
+              },
+              { name: { contains: params.search, mode: 'insensitive' } },
+              { role: { contains: params.search, mode: 'insensitive' } },
+              { email: { contains: params.search, mode: 'insensitive' } },
+              { region: { contains: params.search, mode: 'insensitive' } },
+              { department: { contains: params.search, mode: 'insensitive' } },
+              { status: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.technician.findMany({
+        where,
+        select: selectTechnician,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.technician.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string) {
     const organizationId = await this.resolveOrganizationId(userId);
 
+    return this.findByIdInOrg(organizationId, id);
+  }
+
+  findByIdInOrg(organizationId: string, id: string) {
     return this.prisma.technician.findFirst({
       where: { id, organizationId },
       select: selectTechnician,
@@ -103,6 +150,10 @@ export class TechniciansRepository {
   async findDetail(userId: string, id: string) {
     const organizationId = await this.resolveOrganizationId(userId);
 
+    return this.findDetailInOrg(organizationId, id);
+  }
+
+  findDetailInOrg(organizationId: string, id: string) {
     return this.prisma.technician.findFirst({
       where: { id, organizationId },
       select: {
@@ -178,7 +229,10 @@ export class TechniciansRepository {
   }
 
   /** Ensures any skills referenced on the technician exist in the skills catalog table. */
-  private async syncSkills(organizationId: string, skills?: string[]): Promise<void> {
+  private async syncSkills(
+    organizationId: string,
+    skills?: string[],
+  ): Promise<void> {
     if (!skills || skills.length === 0) return;
     for (const raw of skills) {
       const name = raw.trim();
@@ -235,14 +289,18 @@ export class TechniciansRepository {
         },
       });
 
-      const hasTechRole = existingUser.userRoles.some((ur) => ur.roleId === techRole.id);
+      const hasTechRole = existingUser.userRoles.some(
+        (ur) => ur.roleId === techRole.id,
+      );
       if (!hasTechRole) {
-        await this.prisma.userRole.create({
-          data: {
-            userId: existingUser.id,
-            roleId: techRole.id,
-          },
-        }).catch(() => {});
+        await this.prisma.userRole
+          .create({
+            data: {
+              userId: existingUser.id,
+              roleId: techRole.id,
+            },
+          })
+          .catch(() => {});
       }
     } else {
       const password = rawPassword?.trim() || 'Password123!';
@@ -315,18 +373,26 @@ export class TechniciansRepository {
         where: { technicianId: id },
       });
       if (linkedUser) {
-        const updateData: { firstName?: string; lastName?: string; email?: string; phone?: string | null } = {};
+        const updateData: {
+          firstName?: string;
+          lastName?: string;
+          email?: string;
+          phone?: string | null;
+        } = {};
         if (dto.email) updateData.email = dto.email.trim().toLowerCase();
-        if (dto.phone !== undefined) updateData.phone = dto.phone?.trim() || null;
+        if (dto.phone !== undefined)
+          updateData.phone = dto.phone?.trim() || null;
         if (dto.name) {
           const nameParts = dto.name.trim().split(/\s+/);
           updateData.firstName = nameParts[0];
           updateData.lastName = nameParts.slice(1).join(' ') || '';
         }
-        await this.prisma.user.update({
-          where: { id: linkedUser.id },
-          data: updateData,
-        }).catch(() => {});
+        await this.prisma.user
+          .update({
+            where: { id: linkedUser.id },
+            data: updateData,
+          })
+          .catch(() => {});
       }
     }
 

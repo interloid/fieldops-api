@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateCaseDto } from '../dto/create-case.dto';
 import { UpdateCaseDto } from '../dto/update-case.dto';
@@ -166,7 +167,9 @@ export class ServiceCasesRepository {
    * Read scope: platform staff (FieldOps) manage every tenant's cases, so
    * their reads aren't org-filtered; everyone else is scoped to their org.
    */
-  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+  async resolveReadScope(
+    userId: string,
+  ): Promise<{ scope: { organizationId?: string }; scopeKey: string }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -176,8 +179,39 @@ export class ServiceCasesRepository {
     });
     if (!user) throw new NotFoundException('User organization not found');
     return user.organization?.type === 'platform'
-      ? {}
-      : { organizationId: user.organizationId };
+      ? { scope: {}, scopeKey: 'platform' }
+      : {
+          scope: { organizationId: user.organizationId },
+          scopeKey: `org:${user.organizationId}`,
+        };
+  }
+
+  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+    const { scope } = await this.resolveReadScope(userId);
+    return scope;
+  }
+
+  private buildSearchWhere(
+    search?: string,
+  ): Prisma.ServiceCaseWhereInput | undefined {
+    if (!search) return undefined;
+    return {
+      OR: [
+        { caseNo: { contains: search, mode: 'insensitive' } },
+        { subject: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+        { location: { contains: search, mode: 'insensitive' } },
+        { priority: { contains: search, mode: 'insensitive' } },
+        { status: { contains: search, mode: 'insensitive' } },
+        { serviceType: { contains: search, mode: 'insensitive' } },
+        { category: { contains: search, mode: 'insensitive' } },
+        {
+          customer: {
+            name: { contains: search, mode: 'insensitive' },
+          },
+        },
+      ],
+    };
   }
 
   async findAll(userId: string, includes?: string[]) {
@@ -190,9 +224,42 @@ export class ServiceCasesRepository {
     });
   }
 
+  async findAllPaginated(
+    scope: { organizationId?: string },
+    params: { skip: number; take: number; search?: string },
+    includes?: string[],
+  ) {
+    const searchWhere = this.buildSearchWhere(params.search);
+    const where: Prisma.ServiceCaseWhereInput = {
+      ...scope,
+      ...(searchWhere ?? {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.serviceCase.findMany({
+        where,
+        select: buildSelectServiceCase(includes),
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.serviceCase.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string, includes?: string[]) {
     const scope = await this.orgScope(userId);
 
+    return this.findByIdWithScope(scope, id, includes);
+  }
+
+  findByIdWithScope(
+    scope: { organizationId?: string },
+    id: string,
+    includes?: string[],
+  ) {
     return this.prisma.serviceCase.findFirst({
       where: { id, ...scope },
       select: buildSelectServiceCase(includes),
@@ -202,7 +269,10 @@ export class ServiceCasesRepository {
   /** Case with resolved operator name + full history timeline. */
   async findDetail(userId: string, id: string) {
     const scope = await this.orgScope(userId);
+    return this.findDetailWithScope(scope, id);
+  }
 
+  async findDetailWithScope(scope: { organizationId?: string }, id: string) {
     const sc = await this.prisma.serviceCase.findFirst({
       where: { id, ...scope },
       select: {
@@ -285,7 +355,7 @@ export class ServiceCasesRepository {
   // ---- Operator marketplace (cross-org) ---------------------------------
 
   /** The caller's organization profile — kind + operator coverage. */
-  private async resolveOrgProfile(userId: string) {
+  async resolveOrgProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -316,10 +386,38 @@ export class ServiceCasesRepository {
     });
   }
 
+  async findAssignedPaginated(
+    orgId: string,
+    params: { skip: number; take: number; search?: string },
+    includes?: string[],
+  ) {
+    const searchWhere = this.buildSearchWhere(params.search);
+    const where: Prisma.ServiceCaseWhereInput = {
+      assignedOperatorOrgId: orgId,
+      ...(searchWhere ?? {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.serviceCase.findMany({
+        where,
+        select: buildSelectServiceCase(includes),
+        orderBy: { updatedAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.serviceCase.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findAvailable(userId: string, includes?: string[]) {
     const org = await this.resolveOrgProfile(userId);
 
-    const coverage: object[] = [{ category: null }, { category: '' }];
+    const coverage: Prisma.ServiceCaseWhereInput[] = [
+      { category: null },
+      { category: '' },
+    ];
     if (org.categories?.length) {
       coverage.push({ category: { in: org.categories } });
     }
@@ -339,6 +437,46 @@ export class ServiceCasesRepository {
       select: buildSelectServiceCase(includes),
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async findAvailablePaginated(
+    org: { id: string; region: string | null; categories: string[] },
+    params: { skip: number; take: number; search?: string },
+    includes?: string[],
+  ) {
+    const coverage: Prisma.ServiceCaseWhereInput[] = [
+      { category: null },
+      { category: '' },
+    ];
+    if (org.categories?.length) {
+      coverage.push({ category: { in: org.categories } });
+    }
+    if (org.region) {
+      coverage.push({
+        location: { contains: org.region, mode: 'insensitive' },
+      });
+    }
+
+    const searchWhere = this.buildSearchWhere(params.search);
+    const where: Prisma.ServiceCaseWhereInput = {
+      status: { in: OPEN_STATUSES },
+      assignedOperatorOrgId: null,
+      organizationId: { not: org.id },
+      AND: [{ OR: coverage }, ...(searchWhere ? [searchWhere] : [])],
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.serviceCase.findMany({
+        where,
+        select: buildSelectServiceCase(includes),
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.serviceCase.count({ where }),
+    ]);
+
+    return { items, total };
   }
 
   async addInterest(userId: string, caseId: string, actor?: CaseActor) {

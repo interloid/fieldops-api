@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateWorkOrderDto } from '../dto/create-work-order.dto';
 import { UpdateWorkOrderDto } from '../dto/update-work-order.dto';
@@ -195,7 +196,9 @@ export class WorkOrdersRepository {
    * Read scope: platform staff (FieldOps) dispatch across every tenant, so
    * their reads aren't org-filtered; everyone else is scoped to their org.
    */
-  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+  async resolveReadScope(
+    userId: string,
+  ): Promise<{ scope: { organizationId?: string }; scopeKey: string }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -205,8 +208,16 @@ export class WorkOrdersRepository {
     });
     if (!user) throw new NotFoundException('User organization not found');
     return user.organization?.type === 'platform'
-      ? {}
-      : { organizationId: user.organizationId };
+      ? { scope: {}, scopeKey: 'platform' }
+      : {
+          scope: { organizationId: user.organizationId },
+          scopeKey: `org:${user.organizationId}`,
+        };
+  }
+
+  private async orgScope(userId: string): Promise<{ organizationId?: string }> {
+    const { scope } = await this.resolveReadScope(userId);
+    return scope;
   }
 
   async findAll(userId: string, includes?: string[]) {
@@ -219,9 +230,68 @@ export class WorkOrdersRepository {
     });
   }
 
+  async findAllPaginated(
+    scope: { organizationId?: string },
+    params: { skip: number; take: number; search?: string },
+    includes?: string[],
+  ) {
+    const where: Prisma.WorkOrderWhereInput = {
+      ...scope,
+      ...(params.search
+        ? {
+            OR: [
+              { workOrderNo: { contains: params.search, mode: 'insensitive' } },
+              { description: { contains: params.search, mode: 'insensitive' } },
+              { location: { contains: params.search, mode: 'insensitive' } },
+              { priority: { contains: params.search, mode: 'insensitive' } },
+              { status: { contains: params.search, mode: 'insensitive' } },
+              { serviceType: { contains: params.search, mode: 'insensitive' } },
+              { contactName: { contains: params.search, mode: 'insensitive' } },
+              {
+                customer: {
+                  name: { contains: params.search, mode: 'insensitive' },
+                },
+              },
+              {
+                technician: {
+                  name: { contains: params.search, mode: 'insensitive' },
+                },
+              },
+              {
+                asset: {
+                  name: { contains: params.search, mode: 'insensitive' },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.workOrder.findMany({
+        where,
+        select: buildSelectWorkOrder(includes),
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.workOrder.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string, includes?: string[]) {
     const scope = await this.orgScope(userId);
 
+    return this.findByIdWithScope(scope, id, includes);
+  }
+
+  findByIdWithScope(
+    scope: { organizationId?: string },
+    id: string,
+    includes?: string[],
+  ) {
     return this.prisma.workOrder.findFirst({
       where: { id, ...scope },
       select: buildSelectWorkOrder(includes),
@@ -231,7 +301,10 @@ export class WorkOrdersRepository {
   /** Full detail: related entities, resolved operator/dispatcher + history. */
   async findDetail(userId: string, id: string) {
     const scope = await this.orgScope(userId);
+    return this.findDetailWithScope(scope, id);
+  }
 
+  async findDetailWithScope(scope: { organizationId?: string }, id: string) {
     const wo = await this.prisma.workOrder.findFirst({
       where: { id, ...scope },
       select: {
@@ -410,6 +483,37 @@ export class WorkOrdersRepository {
     });
     await this.logEvent(id, 'accepted', {
       to: updated.technician?.name ?? undefined,
+      actor,
+    });
+    return updated;
+  }
+
+  async schedule(
+    id: string,
+    data: {
+      technicianId?: string;
+      scheduledDate?: string;
+      estimatedHours?: number;
+    },
+    actor?: WorkOrderActor,
+  ) {
+    const updated = await this.prisma.workOrder.update({
+      where: { id },
+      data: {
+        ...(data.technicianId !== undefined
+          ? { technicianId: data.technicianId }
+          : {}),
+        ...(data.scheduledDate !== undefined
+          ? { scheduledDate: data.scheduledDate }
+          : {}),
+        ...(data.estimatedHours !== undefined
+          ? { estimatedHours: data.estimatedHours }
+          : {}),
+      },
+      select: selectWorkOrder,
+    });
+    await this.logEvent(id, 'scheduled', {
+      to: data.scheduledDate ?? updated.scheduledDate ?? undefined,
       actor,
     });
     return updated;

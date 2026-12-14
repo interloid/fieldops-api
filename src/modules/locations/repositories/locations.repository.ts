@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreateLocationDto } from '../dto/create-location.dto';
 import { UpdateLocationDto } from '../dto/update-location.dto';
@@ -51,9 +52,49 @@ export class LocationsRepository {
     });
   }
 
+  async findAllPaginated(
+    organizationId: string,
+    params: { skip: number; take: number; search?: string },
+  ) {
+    const where: Prisma.LocationWhereInput = {
+      organizationId,
+      ...(params.search
+        ? {
+            OR: [
+              { name: { contains: params.search, mode: 'insensitive' } },
+              { address: { contains: params.search, mode: 'insensitive' } },
+              { city: { contains: params.search, mode: 'insensitive' } },
+              { region: { contains: params.search, mode: 'insensitive' } },
+              { state: { contains: params.search, mode: 'insensitive' } },
+              { postalCode: { contains: params.search, mode: 'insensitive' } },
+              { country: { contains: params.search, mode: 'insensitive' } },
+              { type: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.location.findMany({
+        where,
+        select: selectLocation,
+        orderBy: [{ type: 'asc' }, { createdAt: 'desc' }],
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.location.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string) {
     const organizationId = await this.resolveOrganizationId(userId);
 
+    return this.findByIdInOrg(organizationId, id);
+  }
+
+  findByIdInOrg(organizationId: string, id: string) {
     return this.prisma.location.findFirst({
       where: {
         id,

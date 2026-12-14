@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { PaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { OperatorsService } from '../services/operators.service';
 import { CreateOperatorDto } from '../dto/create-operator.dto';
 import { UpdateOperatorDto } from '../dto/update-operator.dto';
@@ -24,8 +26,8 @@ export class OperatorsController {
   constructor(private readonly operatorsService: OperatorsService) {}
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser) {
-    return this.operatorsService.findAll(user.userId);
+  findAll(@CurrentUser() user: AuthUser, @Query() query: PaginationQueryDto) {
+    return this.operatorsService.findAll(user.userId, query);
   }
 
   @Get(':id')

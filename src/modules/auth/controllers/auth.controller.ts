@@ -14,6 +14,7 @@ import { RefreshTokenDto } from '../dto/refresh-token.dto';
 import { SendOtpDto } from '../dto/send-otp.dto';
 import { VerifyOtpDto } from '../dto/verify-otp.dto';
 import { ResetPasswordOtpDto } from '../dto/reset-password-otp.dto';
+import { ChangePasswordDto } from '../dto/change-password.dto';
 import { OtpService } from '../services/otp.service';
 
 @Controller('auth')
@@ -72,6 +73,15 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   logout(@CurrentUser() user: AuthUser): Promise<void> {
     return this.authService.logout(user.userId);
+  }
+
+  @Post('change-password')
+  @UseGuards(JwtAuthGuard)
+  changePassword(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ChangePasswordDto,
+  ): Promise<void> {
+    return this.authService.changePassword(user.userId, dto);
   }
 
   // ==========

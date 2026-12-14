@@ -31,7 +31,7 @@ export class SkillsRepository {
     return user;
   }
 
-  private async resolveVisibleOrgIds(
+  async resolveVisibleOrgIds(
     userId: string,
   ): Promise<string[] | 'all'> {
     const user = await this.resolveUserOrg(userId);
@@ -46,14 +46,18 @@ export class SkillsRepository {
     return [...ids];
   }
 
-  async findAll(userId: string): Promise<SkillResponse[]> {
-    const scope = await this.resolveVisibleOrgIds(userId);
-
+  findAllByScope(scope: string[] | 'all'): Promise<SkillResponse[]> {
     return this.prisma.skill.findMany({
       where: scope === 'all' ? {} : { organizationId: { in: scope } },
       select: selectSkill,
       orderBy: { name: 'asc' },
     });
+  }
+
+  async findAll(userId: string): Promise<SkillResponse[]> {
+    const scope = await this.resolveVisibleOrgIds(userId);
+
+    return this.findAllByScope(scope);
   }
 
   async create(userId: string, rawName: string): Promise<SkillResponse> {

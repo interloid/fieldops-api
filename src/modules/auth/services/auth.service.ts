@@ -25,8 +25,11 @@ import { OtpService } from './otp.service';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 import { VerifyOtpDto } from '../dto/verify-otp.dto';
 import { ResetPasswordOtpDto } from '../dto/reset-password-otp.dto';
+import { ChangePasswordDto } from '../dto/change-password.dto';
 import { EmailService } from 'src/core/email/services/email.service';
 import { CloudFrontSignerService } from 'src/core/storage/services/cloudfront-signer.service';
+import { CacheService } from 'src/core/cache/services/cache.service';
+import { CACHE_PREFIX } from 'src/core/cache/constants/cache-keys.constants';
 
 @Injectable()
 export class AuthService {
@@ -39,6 +42,7 @@ export class AuthService {
     private readonly emailService: EmailService,
     private readonly config: ConfigService,
     private readonly cloudFrontSigner: CloudFrontSignerService,
+    private readonly cacheService: CacheService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
@@ -165,6 +169,13 @@ export class AuthService {
     const refreshToken = this.tokenService.generateRefreshToken(result.user.id);
 
     await this.refreshTokenService.save(result.user.id, refreshToken);
+
+    await this.cacheService.delByPrefix(
+      CACHE_PREFIX.USERS,
+      CACHE_PREFIX.ORGANIZATIONS,
+      CACHE_PREFIX.CUSTOMERS,
+      CACHE_PREFIX.LOCATIONS,
+    );
 
     return {
       accessToken,
@@ -377,6 +388,11 @@ export class AuthService {
         },
       },
     });
+
+    await this.cacheService.del(
+      `${CACHE_PREFIX.AUTH_USER}${userId}`,
+      `${CACHE_PREFIX.USERS}profile:${userId}`,
+    );
   }
 
   async sendOtp(dto: SendOtpDto): Promise<void> {
@@ -446,5 +462,49 @@ export class AuthService {
         data: { consumedAt: new Date() },
       }),
     ]);
+
+    await this.cacheService.del(
+      `${CACHE_PREFIX.AUTH_USER}${user.id}`,
+      `${CACHE_PREFIX.USERS}profile:${user.id}`,
+    );
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, passwordHash: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException(AUTH_MESSAGES.USER_NOT_FOUND);
+    }
+
+    const valid = await this.passwordService.compare(
+      dto.currentPassword,
+      user.passwordHash,
+    );
+    if (!valid) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+
+    const passwordHash = await this.passwordService.hash(dto.newPassword);
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          tokenVersion: { increment: 1 },
+        },
+      }),
+      this.prisma.refreshToken.deleteMany({
+        where: { userId: user.id },
+      }),
+    ]);
+
+    await this.cacheService.del(
+      `${CACHE_PREFIX.AUTH_USER}${user.id}`,
+      `${CACHE_PREFIX.USERS}profile:${user.id}`,
+    );
   }
 }

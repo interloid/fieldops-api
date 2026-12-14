@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { IncludePaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { ServiceCasesService } from '../services/service-cases.service';
 import { CreateCaseDto } from '../dto/create-case.dto';
 import { UpdateCaseDto } from '../dto/update-case.dto';
@@ -41,26 +43,29 @@ export class ServiceCasesController {
   @Get()
   findAll(
     @CurrentUser() user: AuthUser,
+    @Query() query: IncludePaginationQueryDto,
     @Includes(SERVICE_CASE_ALLOWED_INCLUDES) includes: string[],
   ) {
-    return this.serviceCasesService.findAll(user.userId, includes);
+    return this.serviceCasesService.findAll(user.userId, query, includes);
   }
 
   @Get('available')
   findAvailable(
     @CurrentUser() user: AuthUser,
+    @Query() query: IncludePaginationQueryDto,
     @Includes(SERVICE_CASE_ALLOWED_INCLUDES) includes: string[],
   ) {
-    return this.serviceCasesService.findAvailable(user.userId, includes);
+    return this.serviceCasesService.findAvailable(user.userId, query, includes);
   }
 
   // Cases assigned to the caller operator org (any status).
   @Get('assigned')
   findAssigned(
     @CurrentUser() user: AuthUser,
+    @Query() query: IncludePaginationQueryDto,
     @Includes(SERVICE_CASE_ALLOWED_INCLUDES) includes: string[],
   ) {
-    return this.serviceCasesService.findAssigned(user.userId, includes);
+    return this.serviceCasesService.findAssigned(user.userId, query, includes);
   }
 
   @Get(':id')

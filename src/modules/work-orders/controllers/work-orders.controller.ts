@@ -7,17 +7,20 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { CurrentUser } from 'src/modules/auth/decorators/current-user.decorator';
 import type { AuthUser } from 'src/modules/auth/interfaces/auth-user.interface';
+import { IncludePaginationQueryDto } from 'src/common/dto/pagination-query.dto';
 import { WorkOrdersService } from '../services/work-orders.service';
 import { CreateWorkOrderDto } from '../dto/create-work-order.dto';
 import { UpdateWorkOrderDto } from '../dto/update-work-order.dto';
 import { SetStatusDto } from '../dto/set-status.dto';
 import { AssignDto } from '../dto/assign.dto';
+import { ScheduleWorkOrderDto } from '../dto/schedule-work-order.dto';
 
 import { Includes } from 'src/common/decorators/includes.decorator';
 
@@ -47,9 +50,10 @@ export class WorkOrdersController {
   @Get()
   findAll(
     @CurrentUser() user: AuthUser,
+    @Query() query: IncludePaginationQueryDto,
     @Includes(WORK_ORDER_ALLOWED_INCLUDES) includes: string[],
   ) {
-    return this.workOrdersService.findAll(user.userId, includes);
+    return this.workOrdersService.findAll(user.userId, query, includes);
   }
 
   @Get(':id')
@@ -112,6 +116,15 @@ export class WorkOrdersController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.workOrdersService.accept(user.userId, id, actorOf(user));
+  }
+
+  @Patch(':id/schedule')
+  schedule(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ScheduleWorkOrderDto,
+  ) {
+    return this.workOrdersService.schedule(user.userId, id, dto, actorOf(user));
   }
 
   @Delete(':id')

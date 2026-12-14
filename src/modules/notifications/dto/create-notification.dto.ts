@@ -1,4 +1,11 @@
-import { IsIn, IsNotEmpty, IsString } from 'class-validator';
+import {
+  IsArray,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+} from 'class-validator';
 
 const TYPES = ['info', 'success', 'warning', 'danger'];
 
@@ -14,4 +21,13 @@ export class CreateNotificationDto {
   @IsString()
   @IsIn(TYPES)
   type: string;
+
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  targetRoles?: string[];
 }

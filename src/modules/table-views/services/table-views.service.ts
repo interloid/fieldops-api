@@ -6,13 +6,21 @@ import {
 
 import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
+import { CacheService } from 'src/core/cache/services/cache.service';
+import {
+  CACHE_PREFIX,
+  CACHE_TTL,
+} from 'src/core/cache/constants/cache-keys.constants';
 
 import { CreateTableViewDto } from '../dto/create-table-view.dto';
 import { UpdateTableViewDto } from '../dto/update-table-view.dto';
 
 @Injectable()
 export class TableViewsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cacheService: CacheService,
+  ) {}
 
   private async resolveUser(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -32,27 +40,37 @@ export class TableViewsService {
    */
   async listViews(userId: string, tableKey?: string) {
     const user = await this.resolveUser(userId);
+    const cacheKey = this.cacheService.buildKey(
+      `${CACHE_PREFIX.TABLE_VIEWS}org:${user.organizationId}:user:${user.id}`,
+      tableKey ?? 'all',
+    );
 
-    const where: Prisma.TableViewWhereInput = {
-      organizationId: user.organizationId,
-      OR: [{ userId: user.id }, { isShared: true }],
-      ...(tableKey ? { tableKey } : {}),
-    };
+    return this.cacheService.getOrSet(
+      cacheKey,
+      () => {
+        const where: Prisma.TableViewWhereInput = {
+          organizationId: user.organizationId,
+          OR: [{ userId: user.id }, { isShared: true }],
+          ...(tableKey ? { tableKey } : {}),
+        };
 
-    return this.prisma.tableView.findMany({
-      where,
-      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-      include: {
-        user: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            email: true,
+        return this.prisma.tableView.findMany({
+          where,
+          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+          include: {
+            user: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+              },
+            },
           },
-        },
+        });
       },
-    });
+      CACHE_TTL.TABLE_VIEWS,
+    );
   }
 
   /**
@@ -73,7 +91,7 @@ export class TableViewsService {
       });
     }
 
-    return this.prisma.tableView.create({
+    const created = await this.prisma.tableView.create({
       data: {
         organizationId: user.organizationId,
         userId: user.id,
@@ -94,6 +112,12 @@ export class TableViewsService {
         },
       },
     });
+
+    await this.cacheService.delByPrefix(
+      `${CACHE_PREFIX.TABLE_VIEWS}org:${user.organizationId}:`,
+    );
+
+    return created;
   }
 
   /**
@@ -129,7 +153,7 @@ export class TableViewsService {
       });
     }
 
-    return this.prisma.tableView.update({
+    const updated = await this.prisma.tableView.update({
       where: { id },
       data: {
         ...(dto.name !== undefined && { name: dto.name }),
@@ -150,6 +174,12 @@ export class TableViewsService {
         },
       },
     });
+
+    await this.cacheService.delByPrefix(
+      `${CACHE_PREFIX.TABLE_VIEWS}org:${user.organizationId}:`,
+    );
+
+    return updated;
   }
 
   /**
@@ -175,6 +205,10 @@ export class TableViewsService {
     await this.prisma.tableView.delete({
       where: { id },
     });
+
+    await this.cacheService.delByPrefix(
+      `${CACHE_PREFIX.TABLE_VIEWS}org:${user.organizationId}:`,
+    );
 
     return { message: 'Table view deleted successfully', id };
   }

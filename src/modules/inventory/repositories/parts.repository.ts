@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { Prisma } from 'generated/prisma/client';
 import { PrismaService } from 'src/core/database/prisma.service';
 import { CreatePartDto } from '../dto/create-part.dto';
 import { UpdatePartDto } from '../dto/update-part.dto';
@@ -26,7 +27,7 @@ export class PartsRepository {
    * Resolves the organization the user belongs to. Every query is scoped to
    * this organization so tenants never see each other's records.
    */
-  private async resolveOrganizationId(userId: string): Promise<string> {
+  async resolveOrganizationId(userId: string): Promise<string> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { organizationId: true },
@@ -49,9 +50,46 @@ export class PartsRepository {
     });
   }
 
+  async findAllPaginated(
+    organizationId: string,
+    params: { skip: number; take: number; search?: string },
+  ) {
+    const where: Prisma.PartWhereInput = {
+      organizationId,
+      ...(params.search
+        ? {
+            OR: [
+              { name: { contains: params.search, mode: 'insensitive' } },
+              { sku: { contains: params.search, mode: 'insensitive' } },
+              { category: { contains: params.search, mode: 'insensitive' } },
+              { location: { contains: params.search, mode: 'insensitive' } },
+              { supplier: { contains: params.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.part.findMany({
+        where,
+        select: selectPart,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip,
+        take: params.take,
+      }),
+      this.prisma.part.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
   async findById(userId: string, id: string) {
     const organizationId = await this.resolveOrganizationId(userId);
 
+    return this.findByIdInOrg(organizationId, id);
+  }
+
+  findByIdInOrg(organizationId: string, id: string) {
     return this.prisma.part.findFirst({
       where: { id, organizationId },
       select: selectPart,
@@ -61,6 +99,10 @@ export class PartsRepository {
   async create(userId: string, dto: CreatePartDto) {
     const organizationId = await this.resolveOrganizationId(userId);
 
+    return this.createInOrg(organizationId, dto);
+  }
+
+  createInOrg(organizationId: string, dto: CreatePartDto) {
     return this.prisma.part.create({
       data: { ...dto, organizationId },
       select: selectPart,
