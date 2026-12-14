@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider     = "prisma-client"
   output       = "../generated/prisma"
@@ -14,68 +9,882 @@ datasource db {
 }
 
 model Organization {
-  id        Int      @id @default(autoincrement())
-  name      String   @db.VarChar(150)
-  industry  String?  @db.VarChar(100)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  users User[]
+  id                 String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name               String         @db.VarChar(150)
+  industry           String?        @db.VarChar(100)
+  type               String         @default("customer") @db.VarChar(20)
+  verificationStatus String         @default("pending") @map("verification_status") @db.VarChar(20)
+  verifiedAt         DateTime?      @map("verified_at")
+  verificationNote   String?        @map("verification_note") @db.VarChar(300)
+  categories         String[]       @default([])
+  region             String?        @db.VarChar(120)
+  logoUrl            String?        @map("logo_url") @db.VarChar(500)
+  profile            Json?
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+  assets             Asset[]
+  customers          Customer[]
+  locations          Location[]
+  notifications      Notification[]
+  operators          Operator[]
+  parts              Part[]
+  serviceAreas       ServiceArea[]
+  serviceCases       ServiceCase[]
+  slaPolicies        SlaPolicy[]
+  technicians        Technician[]
+  users              User[]
+  workOrders         WorkOrder[]
+  attachments        Attachment[]
+  tableViews         TableView[]
+  skills             Skill[]
+  warehouses         Warehouse[]
+  stockTransfers     StockTransfer[]
+  serviceRequests    ServiceRequest[]
+  maintenancePlans   MaintenancePlan[]
+  serviceContracts   ServiceContract[]
+  quotes             Quote[]
+  invoices           Invoice[]
+  payments           Payment[]
+  rolePermissions    RolePermissionMatrix[]
+  integrations       IntegrationConnector[]
+  webhooks           IntegrationWebhook[]
+  auditLogs          AuditLog[]
+  reports            ReportDefinition[]
 
   @@map("organizations")
 }
 
-model User {
-  id             Int      @id @default(autoincrement())
-  firstName      String   @map("first_name") @db.VarChar(100)
-  lastName       String   @map("last_name") @db.VarChar(100)
-  email          String   @unique @db.VarChar(150)
-  phone          String?  @db.VarChar(20)
-  passwordHash   String   @map("password_hash") @db.VarChar(100)
-  organizationId Int      @map("organization_id")
-  tokenVersion   Int      @default(0)
-  isActive       Boolean  @default(true) @map("is_active")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+model Operator {
+  id                   String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId       String        @map("organization_id") @db.Uuid
+  tenantOrganizationId String?       @map("tenant_organization_id") @db.Uuid
+  name                 String        @db.VarChar(150)
+  categories           String[]
+  status               String        @default("Active") @db.VarChar(30)
+  contactName          String?       @map("contact_name") @db.VarChar(150)
+  email                String?       @db.VarChar(150)
+  phone                String?       @db.VarChar(30)
+  rating               Float         @default(0)
+  region               String?       @db.VarChar(80)
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+  organization         Organization  @relation(fields: [organizationId], references: [id])
+  serviceAreas         ServiceArea[]
+  serviceCases         ServiceCase[]
+  workOrders           WorkOrder[]
 
-  organization  Organization   @relation(fields: [organizationId], references: [id])
-  userRoles     UserRole[]
-  refreshTokens RefreshToken[]
+  @@map("operators")
+}
+
+model ServiceArea {
+  id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  operatorId     String       @map("operator_id") @db.Uuid
+  category       String       @db.VarChar(40)
+  region         String?      @db.VarChar(80)
+  postalPrefix   String?      @map("postal_prefix") @db.VarChar(12)
+  lat            Float?
+  lng            Float?
+  radiusKm       Float?       @map("radius_km")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  operator       Operator     @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("service_areas")
+}
+
+model SlaPolicy {
+  id                String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId    String       @map("organization_id") @db.Uuid
+  priority          String       @db.VarChar(20)
+  responseMinutes   Int          @map("response_minutes")
+  resolutionMinutes Int          @map("resolution_minutes")
+  createdAt         DateTime     @default(now()) @map("created_at")
+  updatedAt         DateTime     @updatedAt @map("updated_at")
+  organization      Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, priority])
+  @@map("sla_policies")
+}
+
+model Location {
+  id             String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  customerId     String?         @map("customer_id") @db.Uuid
+  type           String          @default("customer_site") @db.VarChar(30)
+  name           String          @db.VarChar(150)
+  address        String?         @db.VarChar(200)
+  city           String?         @db.VarChar(100)
+  region         String?         @db.VarChar(80)
+  state          String?         @db.VarChar(100)
+  postalCode     String?         @map("postal_code") @db.VarChar(20)
+  country        String?         @db.VarChar(100)
+  lat            Float?
+  lng            Float?
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+  assets         Asset[]
+  deliveryPoints DeliveryPoint[]
+  customer       Customer?       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  workOrders     WorkOrder[]
+
+  @@map("locations")
+}
+
+model DeliveryPoint {
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  locationId   String   @map("location_id") @db.Uuid
+  name         String   @db.VarChar(150)
+  contactName  String?  @map("contact_name") @db.VarChar(150)
+  contactPhone String?  @map("contact_phone") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  assets       Asset[]
+  location     Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@map("delivery_points")
+}
+
+model User {
+  id                  String               @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  firstName           String               @map("first_name") @db.VarChar(100)
+  lastName            String               @map("last_name") @db.VarChar(100)
+  email               String               @unique @db.VarChar(150)
+  phone               String?              @db.VarChar(20)
+  passwordHash        String               @map("password_hash") @db.VarChar(100)
+  organizationId      String               @map("organization_id") @db.Uuid
+  customerId          String?              @map("customer_id") @db.Uuid
+  technicianId        String?              @map("technician_id") @db.Uuid
+  tokenVersion        Int                  @default(0)
+  isActive            Boolean              @default(true) @map("is_active")
+  isOrgAdmin          Boolean              @default(false) @map("is_org_admin")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @default(now()) @updatedAt @map("updated_at")
+  avatarUrl           String?              @map("avatar_url")
+  avatarKey           String?              @map("avatar_key") @db.VarChar(500)
+  jobTitle            String?              @map("job_title") @db.VarChar(120)
+  department          String?              @db.VarChar(120)
+  location            String?              @db.VarChar(150)
+  timezone            String?              @db.VarChar(80)
+  bio                 String?
+  preferences         Json?
+  passwordResetTokens PasswordResetToken[]
+  refreshTokens       RefreshToken[]
+  userRoles           UserRole[]
+  avatarAttachments   Attachment[]         @relation("UserAvatarAttachment")
+  uploadedAttachments Attachment[]         @relation("UploadedAttachments")
+  tableViews          TableView[]
+  notifications       Notification[]       @relation("UserNotifications")
+  notificationReads   NotificationRead[]   @relation("UserNotificationReads")
+  customer            Customer?            @relation(fields: [customerId], references: [id])
+  organization        Organization         @relation(fields: [organizationId], references: [id])
+  technician          Technician?          @relation(fields: [technicianId], references: [id])
 
   @@map("users")
 }
 
 model Role {
-  id          Int     @id @default(autoincrement())
-  name        String  @unique @db.VarChar(50)
-  description String?
-
-  userRoles UserRole[]
+  id                String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name              String     @unique @db.VarChar(50)
+  description       String?
+  showForCustomer   Boolean    @default(false) @map("show_for_customer")
+  showForOperator   Boolean    @default(false) @map("show_for_operator")
+  platformAdminOnly Boolean    @default(true) @map("platform_admin_only")
+  userRoles         UserRole[]
 
   @@map("roles")
 }
 
 model UserRole {
-  id         Int      @id @default(autoincrement())
-  userId     Int      @map("user_id")
-  roleId     Int      @map("role_id")
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
   assignedAt DateTime @default(now()) @map("assigned_at")
-
-  user User @relation(fields: [userId], references: [id])
-  role Role @relation(fields: [roleId], references: [id])
+  role       Role     @relation(fields: [roleId], references: [id])
+  user       User     @relation(fields: [userId], references: [id])
 
   @@unique([userId, roleId])
   @@map("user_roles")
 }
 
 model RefreshToken {
-  id        Int      @id @default(autoincrement())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   tokenHash String   @map("token_hash")
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
-
-  userId Int  @map("user_id")
-  user   User @relation(fields: [userId], references: [id])
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id])
 
   @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_reset_tokens")
+}
+
+model EmailOtp {
+  id         String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  email      String
+  purpose    OtpPurpose
+  codeHash   String     @map("code_hash")
+  attempts   Int        @default(0)
+  verifiedAt DateTime?  @map("verified_at")
+  consumedAt DateTime?  @map("consumed_at")
+  expiresAt  DateTime   @map("expires_at")
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  @@unique([email, purpose])
+  @@map("email_otps")
+}
+
+model Customer {
+  id             String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  customerNo     String        @unique @default(dbgenerated("next_customer_no()"))
+  organizationId String        @map("organization_id") @db.Uuid
+  name           String        @db.VarChar(150)
+  contactName    String        @map("contact_name") @db.VarChar(150)
+  email          String        @db.VarChar(150)
+  phone          String        @db.VarChar(30)
+  industry       String        @db.VarChar(60)
+  contractType   String        @map("contract_type") @db.VarChar(40)
+  status         String        @db.VarChar(30)
+  city           String?       @db.VarChar(100)
+  address        String?       @db.VarChar(200)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  assets         Asset[]
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  locations      Location[]
+  serviceCases   ServiceCase[]
+  users          User[]
+  workOrders     WorkOrder[]
+
+  @@map("customers")
+}
+
+model Technician {
+  id             String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  technicianNo   String            @unique @default(dbgenerated("next_technician_no()"))
+  organizationId String            @map("organization_id") @db.Uuid
+  name           String            @db.VarChar(150)
+  role           String            @db.VarChar(80)
+  status         String            @db.VarChar(30)
+  activeJobs     Int               @default(0) @map("active_jobs")
+  rating         Float             @default(0)
+  skills         String[]
+  email          String?           @db.VarChar(150)
+  phone          String?           @db.VarChar(30)
+  employeeId     String?           @map("employee_id") @db.VarChar(40)
+  region         String?           @db.VarChar(40)
+  department     String?           @db.VarChar(40)
+  hireDate       String?           @map("hire_date") @db.VarChar(40)
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+  events         TechnicianEvent[]
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  users          User[]
+  workOrders     WorkOrder[]
+
+  @@map("technicians")
+}
+
+model Asset {
+  id              String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  assetNo         String         @unique @default(dbgenerated("next_asset_no()"))
+  organizationId  String         @map("organization_id") @db.Uuid
+  name            String         @db.VarChar(150)
+  serial          String         @db.VarChar(120)
+  customerId      String?        @map("customer_id") @db.Uuid
+  health          Int            @default(100)
+  warranty        String         @db.VarChar(30)
+  status          String         @db.VarChar(30)
+  category        String?        @db.VarChar(40)
+  manufacturer    String?        @db.VarChar(120)
+  model           String?        @db.VarChar(120)
+  location        String?        @db.VarChar(200)
+  purchaseDate    String?        @map("purchase_date") @db.VarChar(40)
+  lastServiceDate String?        @map("last_service_date") @db.VarChar(40)
+  nextServiceDate String?        @map("next_service_date") @db.VarChar(40)
+  notes           String?
+  photoUrl        String?        @map("photo_url") @db.VarChar(500)
+  photoKey        String?        @map("photo_key") @db.VarChar(500)
+  locationId      String?        @map("location_id") @db.Uuid
+  deliveryPointId String?        @map("delivery_point_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+  attachments     Attachment[]
+  customer        Customer?      @relation(fields: [customerId], references: [id])
+  deliveryPoint   DeliveryPoint? @relation(fields: [deliveryPointId], references: [id])
+  site            Location?      @relation(fields: [locationId], references: [id])
+  organization    Organization   @relation(fields: [organizationId], references: [id])
+  workOrders      WorkOrder[]
+
+  @@map("assets")
+}
+
+model Part {
+  id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  name           String       @db.VarChar(150)
+  sku            String       @db.VarChar(80)
+  category       String       @db.VarChar(40)
+  location       String       @db.VarChar(40)
+  quantity       Int          @default(0)
+  reorderLevel   Int          @default(0) @map("reorder_level")
+  unitPrice      Float        @default(0) @map("unit_price")
+  supplier       String?      @db.VarChar(150)
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("parts")
+}
+
+model WorkOrder {
+  id             String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  workOrderNo    String           @unique @default(dbgenerated("next_work_order_no()"))
+  organizationId String           @map("organization_id") @db.Uuid
+  customerId     String?          @map("customer_id") @db.Uuid
+  technicianId   String?          @map("technician_id") @db.Uuid
+  assetId        String?          @map("asset_id") @db.Uuid
+  priority       String           @db.VarChar(20)
+  status         String           @db.VarChar(20)
+  serviceType    String?          @map("service_type") @db.VarChar(40)
+  location       String?          @db.VarChar(200)
+  contactName    String?          @map("contact_name") @db.VarChar(150)
+  contactPhone   String?          @map("contact_phone") @db.VarChar(30)
+  contactEmail   String?          @map("contact_email") @db.VarChar(150)
+  due            String           @db.VarChar(40)
+  scheduledDate  String?          @map("scheduled_date") @db.VarChar(40)
+  estimatedHours Float?           @map("estimated_hours")
+  description    String?
+  accepted       Boolean          @default(false)
+  locationId     String?          @map("location_id") @db.Uuid
+  lat            Float?
+  lng            Float?
+  respondedAt    DateTime?        @map("responded_at")
+  resolvedAt     DateTime?        @map("resolved_at")
+  slaPausedAt    DateTime?        @map("sla_paused_at")
+  slaPausedMs    Int              @default(0) @map("sla_paused_ms")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  operatorId     String?          @map("operator_id") @db.Uuid
+  serviceCase    ServiceCase?
+  events         WorkOrderEvent[]
+  attachments    Attachment[]
+  asset          Asset?           @relation(fields: [assetId], references: [id])
+  customer       Customer?        @relation(fields: [customerId], references: [id])
+  site           Location?        @relation(fields: [locationId], references: [id])
+  operator       Operator?        @relation(fields: [operatorId], references: [id])
+  organization   Organization     @relation(fields: [organizationId], references: [id])
+  technician     Technician?      @relation(fields: [technicianId], references: [id])
+
+  @@map("work_orders")
+}
+
+model WorkOrderEvent {
+  id          String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  workOrderId String    @map("work_order_id") @db.Uuid
+  type        String    @db.VarChar(40)
+  fromValue   String?   @map("from_value") @db.VarChar(150)
+  toValue     String?   @map("to_value") @db.VarChar(150)
+  note        String?
+  actorId     String?   @map("actor_id") @db.Uuid
+  actorName   String?   @map("actor_name") @db.VarChar(150)
+  actorRole   String?   @map("actor_role") @db.VarChar(40)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("work_order_events")
+}
+
+model ServiceCaseEvent {
+  id            String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  serviceCaseId String      @map("service_case_id") @db.Uuid
+  type          String      @db.VarChar(40)
+  fromValue     String?     @map("from_value") @db.VarChar(150)
+  toValue       String?     @map("to_value") @db.VarChar(150)
+  note          String?
+  actorId       String?     @map("actor_id") @db.Uuid
+  actorName     String?     @map("actor_name") @db.VarChar(150)
+  actorRole     String?     @map("actor_role") @db.VarChar(40)
+  createdAt     DateTime    @default(now()) @map("created_at")
+  serviceCase   ServiceCase @relation(fields: [serviceCaseId], references: [id], onDelete: Cascade)
+
+  @@index([serviceCaseId])
+  @@map("service_case_events")
+}
+
+model TechnicianEvent {
+  id           String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  technicianId String     @map("technician_id") @db.Uuid
+  type         String     @db.VarChar(40)
+  fromValue    String?    @map("from_value") @db.VarChar(150)
+  toValue      String?    @map("to_value") @db.VarChar(150)
+  note         String?
+  actorId      String?    @map("actor_id") @db.Uuid
+  actorName    String?    @map("actor_name") @db.VarChar(150)
+  actorRole    String?    @map("actor_role") @db.VarChar(40)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  technician   Technician @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@index([technicianId])
+  @@map("technician_events")
+}
+
+model ServiceCase {
+  id                    String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId        String             @map("organization_id") @db.Uuid
+  customerId            String?            @map("customer_id") @db.Uuid
+  subject               String             @db.VarChar(200)
+  description           String
+  serviceType           String             @map("service_type") @db.VarChar(40)
+  priority              String             @db.VarChar(20)
+  location              String             @db.VarChar(200)
+  status                String             @db.VarChar(20)
+  category              String?            @db.VarChar(40)
+  locationId            String?            @map("location_id") @db.Uuid
+  operatorId            String?            @map("operator_id") @db.Uuid
+  preferredOperatorId   String?            @map("preferred_operator_id") @db.Uuid
+  interestedOperatorIds String[]           @default([]) @map("interested_operator_ids")
+  assignedOperatorOrgId String?            @map("assigned_operator_org_id") @db.Uuid
+  workOrderId           String?            @unique @map("work_order_id") @db.Uuid
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+  caseNo                String             @unique @default(dbgenerated("next_service_case_no()"))
+  events                ServiceCaseEvent[]
+  attachments           Attachment[]
+  customer              Customer?          @relation(fields: [customerId], references: [id])
+  operator              Operator?          @relation(fields: [operatorId], references: [id])
+  organization          Organization       @relation(fields: [organizationId], references: [id])
+  workOrder             WorkOrder?         @relation(fields: [workOrderId], references: [id])
+
+  @@map("service_cases")
+}
+
+model Notification {
+  id             String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String             @map("organization_id") @db.Uuid
+  userId         String?            @map("user_id") @db.Uuid
+  targetRoles    String[]           @default([]) @map("target_roles")
+  title          String             @db.VarChar(200)
+  message        String
+  type           String             @db.VarChar(20)
+  read           Boolean            @default(false)
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  user           User?              @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
+  reads          NotificationRead[]
+
+  @@index([organizationId, userId])
+  @@map("notifications")
+}
+
+model NotificationRead {
+  id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  notificationId String       @map("notification_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  readAt         DateTime     @default(now()) @map("read_at")
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  user           User         @relation("UserNotificationReads", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, userId])
+  @@index([userId])
+  @@map("notification_reads")
+}
+
+model Attachment {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  key            String   @db.VarChar(500)
+  fileName       String   @map("file_name") @db.VarChar(255)
+  fileSize       Int      @map("file_size")
+  mimeType       String   @map("mime_type") @db.VarChar(100)
+  type           String   @default("attachment") @db.VarChar(50)
+  userId         String?  @map("user_id") @db.Uuid
+  assetId        String?  @map("asset_id") @db.Uuid
+  serviceCaseId  String?  @map("service_case_id") @db.Uuid
+  workOrderId    String?  @map("work_order_id") @db.Uuid
+  uploadedById   String?  @map("uploaded_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?        @relation("UserAvatarAttachment", fields: [userId], references: [id], onDelete: Cascade)
+  asset        Asset?       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  serviceCase  ServiceCase? @relation(fields: [serviceCaseId], references: [id], onDelete: Cascade)
+  workOrder    WorkOrder?   @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  uploadedBy   User?        @relation("UploadedAttachments", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([serviceCaseId])
+  @@index([workOrderId])
+  @@index([assetId])
+  @@index([userId])
+  @@map("attachments")
+}
+
+model TableView {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  tableKey       String   @map("table_key") @db.VarChar(60)
+  name           String   @db.VarChar(100)
+  filters        Json
+  isDefault      Boolean  @default(false) @map("is_default")
+  isShared       Boolean  @default(false) @map("is_shared")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, tableKey])
+  @@index([organizationId, tableKey])
+  @@map("table_views")
+}
+
+model Skill {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(100)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@map("skills")
+}
+
+enum OtpPurpose {
+  REGISTER
+  RESET_PASSWORD
+}
+
+model Warehouse {
+  id               String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  code             String   @db.VarChar(40)
+  name             String   @db.VarChar(150)
+  type             String   @db.VarChar(40)
+  city             String   @db.VarChar(100)
+  region           String   @db.VarChar(100)
+  manager          String   @db.VarChar(120)
+  capacityUnits    Int      @map("capacity_units")
+  occupiedUnits    Int      @map("occupied_units")
+  cycleCountStatus String   @map("cycle_count_status") @db.VarChar(40)
+  lastCountedAt    String   @map("last_counted_at") @db.VarChar(40)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("warehouses")
+}
+
+model StockTransfer {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  transferNo     String   @map("transfer_no") @db.VarChar(40)
+  partName       String   @map("part_name") @db.VarChar(150)
+  sku            String   @db.VarChar(80)
+  quantity       Int
+  fromWarehouse  String   @map("from_warehouse") @db.VarChar(150)
+  toWarehouse    String   @map("to_warehouse") @db.VarChar(150)
+  status         String   @db.VarChar(30)
+  requestedBy    String   @map("requested_by") @db.VarChar(120)
+  eta            String   @db.VarChar(40)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("stock_transfers")
+}
+
+model ServiceRequest {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  requestNo      String   @map("request_no") @db.VarChar(40)
+  customer       String   @db.VarChar(150)
+  subject        String   @db.VarChar(200)
+  channel        String   @db.VarChar(40)
+  priority       String   @db.VarChar(20)
+  status         String   @db.VarChar(30)
+  category       String   @db.VarChar(60)
+  location       String   @db.VarChar(150)
+  description    String
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("service_requests")
+}
+
+model MaintenancePlan {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  planNo         String   @map("plan_no") @db.VarChar(40)
+  title          String   @db.VarChar(200)
+  assetName      String   @map("asset_name") @db.VarChar(150)
+  customer       String   @db.VarChar(150)
+  frequency      String   @db.VarChar(30)
+  nextDueDate    String   @map("next_due_date") @db.VarChar(40)
+  assignedTech   String   @map("assigned_tech") @db.VarChar(120)
+  status         String   @db.VarChar(30)
+  checklist      Json
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("maintenance_plans")
+}
+
+model ServiceContract {
+  id               String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  contractNo       String   @map("contract_no") @db.VarChar(40)
+  customer         String   @db.VarChar(150)
+  tier             String   @db.VarChar(40)
+  status           String   @db.VarChar(30)
+  startDate        String   @map("start_date") @db.VarChar(40)
+  endDate          String   @map("end_date") @db.VarChar(40)
+  annualValue      Float    @map("annual_value")
+  responseSlaHours Int      @map("response_sla_hours")
+  assetsCovered    Int      @map("assets_covered")
+  autoRenew        Boolean  @default(true) @map("auto_renew")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("service_contracts")
+}
+
+model Quote {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  quoteNo        String   @map("quote_no") @db.VarChar(40)
+  customer       String   @db.VarChar(150)
+  title          String   @db.VarChar(200)
+  status         String   @db.VarChar(30)
+  validUntil     String   @map("valid_until") @db.VarChar(40)
+  lineItems      Json     @map("line_items")
+  taxRate        Float    @default(8.5) @map("tax_rate")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("quotes")
+}
+
+model Invoice {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  invoiceNo      String   @map("invoice_no") @db.VarChar(40)
+  customer       String   @db.VarChar(150)
+  workOrderRef   String?  @map("work_order_ref") @db.VarChar(60)
+  quoteId        String?  @map("quote_id") @db.Uuid
+  status         String   @db.VarChar(30)
+  issuedAt       String   @map("issued_at") @db.VarChar(40)
+  dueDate        String   @map("due_date") @db.VarChar(40)
+  lineItems      Json     @map("line_items")
+  taxRate        Float    @default(8.5) @map("tax_rate")
+  amountPaid     Float    @default(0) @map("amount_paid")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("invoices")
+}
+
+model Payment {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  paymentNo      String   @map("payment_no") @db.VarChar(40)
+  invoiceId      String?  @map("invoice_id") @db.Uuid
+  invoiceNo      String   @map("invoice_no") @db.VarChar(40)
+  customer       String   @db.VarChar(150)
+  amount         Float
+  method         String   @db.VarChar(40)
+  status         String   @db.VarChar(30)
+  paidAt         String   @map("paid_at") @db.VarChar(40)
+  reference      String   @db.VarChar(100)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("payments")
+}
+
+model RolePermissionMatrix {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  roleName       String   @map("role_name") @db.VarChar(80)
+  description    String?
+  isSystem       Boolean  @default(false) @map("is_system")
+  isVisibleToAll Boolean  @default(false) @map("is_visible_to_all")
+  permissions    Json
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("role_permission_matrices")
+}
+
+model IntegrationConnector {
+  id              String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  key             String   @db.VarChar(60)
+  name            String   @db.VarChar(120)
+  category        String   @db.VarChar(60)
+  description     String
+  status          String   @db.VarChar(30)
+  endpointUrl     String?  @map("endpoint_url") @db.VarChar(300)
+  apiKeyMasked    String?  @map("api_key_masked") @db.VarChar(120)
+  syncFrequency   String?  @map("sync_frequency") @db.VarChar(40)
+  lastSyncAt      String?  @map("last_sync_at") @db.VarChar(40)
+  eventsProcessed Int      @default(0) @map("events_processed")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("integration_connectors")
+}
+
+model IntegrationWebhook {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  url            String   @db.VarChar(300)
+  events         String[] @default([])
+  active         Boolean  @default(true)
+  lastDeliveryAt String?  @map("last_delivery_at") @db.VarChar(40)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("integration_webhooks")
+}
+
+model AuditLog {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  actor          String   @db.VarChar(120)
+  actorRole      String   @map("actor_role") @db.VarChar(60)
+  action         String   @db.VarChar(60)
+  entityType     String   @map("entity_type") @db.VarChar(60)
+  entityRef      String   @map("entity_ref") @db.VarChar(100)
+  severity       String   @db.VarChar(20)
+  summary        String
+  ipAddress      String?  @map("ip_address") @db.VarChar(60)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("audit_logs")
+}
+
+model ReportDefinition {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(150)
+  sourceKey      String   @map("source_key") @db.VarChar(60)
+  format         String   @default("csv") @db.VarChar(20)
+  columns        String[] @default([])
+  filters        Json?
+  schedule       Json?
+  createdBy      String?  @map("created_by") @db.VarChar(120)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("report_definitions")
+}
+
+model ReportRun {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  reportId       String?  @map("report_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(150)
+  source         String   @db.VarChar(60)
+  format         String   @db.VarChar(20)
+  status         String   @default("completed") @db.VarChar(30)
+  rowCount       Int      @default(0) @map("row_count")
+  fileSizeBytes  Int      @default(0) @map("file_size_bytes")
+  s3Key          String   @map("s3_key") @db.VarChar(500)
+  generatedBy    String?  @map("generated_by") @db.VarChar(120)
+  generatedAt    DateTime @default(now()) @map("generated_at")
+
+  @@index([organizationId])
+  @@map("report_runs")
+}
+
+model WarehouseInventory {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  warehouseId    String   @map("warehouse_id") @db.Uuid
+  partId         String   @map("part_id") @db.Uuid
+  quantity       Int      @default(0)
+  minStockLevel  Int      @default(0) @map("min_stock_level")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([warehouseId, partId])
+  @@index([organizationId])
+  @@index([warehouseId])
+  @@index([partId])
+  @@map("warehouse_inventory")
+}
+
+model InventoryMovement {
+  id             String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  warehouseId    String   @map("warehouse_id") @db.Uuid
+  partId         String   @map("part_id") @db.Uuid
+  delta          Int
+  reason         String   @db.VarChar(40)
+  workOrderId    String?  @map("work_order_id") @db.Uuid
+  performedBy    String?  @map("performed_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([organizationId])
+  @@index([warehouseId, partId])
+  @@map("inventory_movements")
 }
